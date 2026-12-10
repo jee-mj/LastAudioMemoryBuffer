@@ -307,7 +307,7 @@ impl Drop for CompletionGuard<'_> {
 impl DumpCoordinator {
     pub fn new() -> Self {
         let id = NEXT_DUMP_COORDINATOR_ID
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current.checked_add(1)
             })
             .expect("dump coordinator identity exhausted");

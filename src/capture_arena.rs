@@ -736,7 +736,7 @@ impl Drop for ProducerAdmission<'_> {
         if self
             .queue
             .producer_generation
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
                 generation.checked_add(1)
             })
             .is_err()
@@ -984,7 +984,7 @@ impl CaptureArena {
         runtime: CaptureRuntimeConfig,
     ) -> Result<(Self, CaptureIngress)> {
         let runtime_id = NEXT_CAPTURE_RUNTIME_ID
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| LambError::CaptureInvariant("capture runtime identity exhausted"))?;
@@ -2593,7 +2593,7 @@ fn validate_runtime_plan(plan: &SessionMemoryPlan, runtime: &CaptureRuntimeConfi
 
 fn checked_atomic_add(counter: &AtomicU64, value: u64, message: &'static str) -> Result<()> {
     counter
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             current.checked_add(value)
         })
         .map(|_| ())

@@ -1609,7 +1609,7 @@ pub fn save_config_atomic_with_hook(
 ) -> Result<()> {
     save_config_atomic_with_hook_and_name_source(path, candidate, hook, &mut || {
         NEXT_TEMP
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| LambError::Config("config temporary-name counter exhausted".into()))
@@ -1801,7 +1801,7 @@ pub fn save_config_atomic_with_hook_and_name_source(
 
 fn next_generation_id(created_at_unix_seconds: u64) -> Result<String> {
     let sequence = NEXT_GENERATION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .map_err(|_| LambError::Config("calibration generation counter exhausted".into()))?;
@@ -2667,7 +2667,7 @@ fn adjacent_path(path: &Path, tag: &str, sequence: u64) -> Result<PathBuf> {
 
 fn unique_adjacent(path: &Path, tag: &str) -> Result<PathBuf> {
     let sequence = NEXT_TEMP
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .map_err(|_| LambError::Config("temporary-name counter exhausted".into()))?;

@@ -52,7 +52,7 @@ static NEXT_CAPTURE_ATTEMPT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn allocate_capture_attempt_id() -> std::result::Result<CaptureAttemptId, CaptureAttemptError> {
     NEXT_CAPTURE_ATTEMPT_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .ok()
@@ -1305,7 +1305,7 @@ fn begin_command_operation(
     }
     let token = ctx
         .operation_epoch
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
             current.checked_add(1)
         })
         .map_err(|_| CaptureAttemptError {

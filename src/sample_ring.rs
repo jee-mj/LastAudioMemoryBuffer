@@ -734,7 +734,7 @@ impl SampleRing {
 
     fn add_dropped_frames(&self, frames: u64) -> Result<()> {
         self.dropped_frames
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current.checked_add(frames)
             })
             .map(|_| ())
