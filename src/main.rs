@@ -22,6 +22,9 @@ enum Command {
     Recall {
         #[arg(long)]
         socket: PathBuf,
+        /// Report noise-floor candidates in published WAVs (stderr only).
+        #[arg(long)]
+        scan_noise_floor: bool,
     },
     Clear {
         #[arg(long)]
@@ -40,6 +43,13 @@ enum Command {
     Dump {
         #[arg(long)]
         socket: PathBuf,
+        /// Report noise-floor candidates in published WAVs (stderr only).
+        #[arg(long)]
+        scan_noise_floor: bool,
+    },
+    Exports {
+        #[command(subcommand)]
+        command: ExportsCommand,
     },
     StartCapture {
         #[arg(long)]
@@ -60,6 +70,15 @@ enum Command {
     Threshold {
         #[command(subcommand)]
         command: ThresholdCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ExportsCommand {
+    /// Scan a quiescent directory of finalized WAV exports; emit JSON lines.
+    Scan {
+        #[arg(long)]
+        root: PathBuf,
     },
 }
 
@@ -124,11 +143,32 @@ fn main() {
     let result = match cli.command {
         Command::Daemon { config } => lamb::daemon::run_from_config_path(&config),
         Command::Config { command } => run_config_command(command),
-        Command::Recall { socket } => lamb::control::client_recall(&socket),
+        Command::Recall {
+            socket,
+            scan_noise_floor,
+        } => {
+            if scan_noise_floor {
+                lamb::control::client_recall_with_noise_report(&socket)
+            } else {
+                lamb::control::client_recall(&socket)
+            }
+        }
         Command::Clear { socket } => lamb::control::client_send_simple(&socket, "clear"),
         Command::Status { socket, json } => lamb::control::client_status(&socket, json),
         Command::Stop { socket } => lamb::control::client_send_simple(&socket, "stop"),
-        Command::Dump { socket } => lamb::control::client_dump(&socket),
+        Command::Dump {
+            socket,
+            scan_noise_floor,
+        } => {
+            if scan_noise_floor {
+                lamb::control::client_dump_with_noise_report(&socket)
+            } else {
+                lamb::control::client_dump(&socket)
+            }
+        }
+        Command::Exports {
+            command: ExportsCommand::Scan { root },
+        } => run_export_scan(&root),
         Command::StartCapture {
             socket,
             profile,
@@ -143,6 +183,18 @@ fn main() {
         eprintln!("lamb: {err}");
         std::process::exit(err.process_exit_code());
     }
+}
+
+fn run_export_scan(root: &std::path::Path) -> lamb::error::Result<()> {
+    let mut output = std::io::stdout().lock();
+    let complete = lamb::noise_report::scan_root(root, &mut output)
+        .map_err(|error| lamb::error::io_error(root, error))?;
+    if !complete {
+        return Err(lamb::error::LambError::Export(
+            "noise-floor scan incomplete; see the report".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn run_threshold_command(command: ThresholdCommand) -> lamb::error::Result<()> {
