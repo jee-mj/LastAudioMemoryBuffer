@@ -828,6 +828,24 @@ pub fn send_request(socket: &Path, request: &ControlRequest) -> Result<ControlRe
         .map_err(|err| LambError::Control(format!("invalid response: {err}")))
 }
 
+const NOISE_REPORT_MAX_PATHS: usize = 4096;
+
+#[derive(Default)]
+struct PublishedPaths {
+    paths: Vec<PathBuf>,
+    overflow: bool,
+}
+
+impl PublishedPaths {
+    fn add(&mut self, path: &str) {
+        if self.paths.len() < NOISE_REPORT_MAX_PATHS {
+            self.paths.push(PathBuf::from(path));
+        } else {
+            self.overflow = true;
+        }
+    }
+}
+
 /// Deserializes a persistence response directly to a caller-owned writer.
 ///
 /// The seed retains only response scalars and one bounded byte buffer. Written
@@ -835,6 +853,7 @@ pub fn send_request(socket: &Path, request: &ControlRequest) -> Result<ControlRe
 pub struct PersistenceClientResponseSeed<'a, W: Write> {
     writer: &'a mut W,
     buffer: Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'a, W: Write> PersistenceClientResponseSeed<'a, W> {
@@ -842,6 +861,7 @@ impl<'a, W: Write> PersistenceClientResponseSeed<'a, W> {
         Self {
             writer,
             buffer: Vec::with_capacity(DEFAULT_MAXIMUM_PATH_BYTES as usize),
+            published: None,
         }
     }
 }
@@ -856,6 +876,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceClientResponseSeed<'_, W
         deserializer.deserialize_map(PersistenceResponseVisitor {
             writer: self.writer,
             buffer: &mut self.buffer,
+            published: self.published,
         })
     }
 }
@@ -875,6 +896,7 @@ enum PersistenceResponseField {
 struct PersistenceResponseVisitor<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> Visitor<'de> for PersistenceResponseVisitor<'_, W> {
@@ -884,7 +906,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceResponseVisitor<'_, W> {
         formatter.write_str("a persistence control response")
     }
 
-    fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+    fn visit_map<A>(mut self, mut map: A) -> std::result::Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
     {
@@ -914,6 +936,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceResponseVisitor<'_, W> {
                         rendered_outcome = map.next_value_seed(PersistenceOutcomeOptionSeed {
                             writer: self.writer,
                             buffer: self.buffer,
+                            published: self.published.as_deref_mut(),
                         })?;
                     } else {
                         map.next_value::<IgnoredAny>()?;
@@ -1005,6 +1028,7 @@ impl Visitor<'_> for BoundedStringVisitor<'_> {
 struct PersistenceOutcomeOptionSeed<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeOptionSeed<'_, W> {
@@ -1017,6 +1041,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeOptionSeed<'_, W>
         deserializer.deserialize_option(PersistenceOutcomeOptionVisitor {
             writer: self.writer,
             buffer: self.buffer,
+            published: self.published,
         })
     }
 }
@@ -1024,6 +1049,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeOptionSeed<'_, W>
 struct PersistenceOutcomeOptionVisitor<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> Visitor<'de> for PersistenceOutcomeOptionVisitor<'_, W> {
@@ -1048,6 +1074,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceOutcomeOptionVisitor<'_, W> {
         PersistenceOutcomeSeed {
             writer: self.writer,
             buffer: self.buffer,
+            published: self.published,
         }
         .deserialize(deserializer)?;
         Ok(true)
@@ -1102,6 +1129,7 @@ struct PersistenceOutcomeScalars {
 struct PersistenceOutcomeSeed<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeSeed<'_, W> {
@@ -1114,6 +1142,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeSeed<'_, W> {
         deserializer.deserialize_map(PersistenceOutcomeVisitor {
             writer: self.writer,
             buffer: self.buffer,
+            published: self.published,
         })
     }
 }
@@ -1121,6 +1150,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceOutcomeSeed<'_, W> {
 struct PersistenceOutcomeVisitor<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> Visitor<'de> for PersistenceOutcomeVisitor<'_, W> {
@@ -1130,7 +1160,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceOutcomeVisitor<'_, W> {
         formatter.write_str("a persistence outcome")
     }
 
-    fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+    fn visit_map<A>(mut self, mut map: A) -> std::result::Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
     {
@@ -1204,6 +1234,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceOutcomeVisitor<'_, W> {
                     map.next_value_seed(PersistenceFilesSeed {
                         writer: self.writer,
                         buffer: self.buffer,
+                        published: self.published.as_deref_mut(),
                     })?;
                     rendered_files = true;
                 }
@@ -1363,6 +1394,7 @@ fn render_loss_warning<W: Write, E: de::Error>(
 struct PersistenceFilesSeed<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> DeserializeSeed<'de> for PersistenceFilesSeed<'_, W> {
@@ -1375,6 +1407,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceFilesSeed<'_, W> {
         deserializer.deserialize_seq(PersistenceFilesVisitor {
             writer: self.writer,
             buffer: self.buffer,
+            published: self.published,
         })
     }
 }
@@ -1382,6 +1415,7 @@ impl<'de, W: Write> DeserializeSeed<'de> for PersistenceFilesSeed<'_, W> {
 struct PersistenceFilesVisitor<'a, W> {
     writer: &'a mut W,
     buffer: &'a mut Vec<u8>,
+    published: Option<&'a mut PublishedPaths>,
 }
 
 impl<'de, W: Write> Visitor<'de> for PersistenceFilesVisitor<'_, W> {
@@ -1391,7 +1425,7 @@ impl<'de, W: Write> Visitor<'de> for PersistenceFilesVisitor<'_, W> {
         formatter.write_str("a sequence of bounded persistence paths")
     }
 
-    fn visit_seq<A>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
+    fn visit_seq<A>(mut self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
     where
         A: SeqAccess<'de>,
     {
@@ -1406,6 +1440,10 @@ impl<'de, W: Write> Visitor<'de> for PersistenceFilesVisitor<'_, W> {
             self.writer
                 .write_all(self.buffer)
                 .map_err(de::Error::custom)?;
+            if let Some(published) = self.published.as_deref_mut() {
+                let path = std::str::from_utf8(self.buffer).map_err(de::Error::custom)?;
+                published.add(path);
+            }
         }
         Ok(())
     }
@@ -1447,6 +1485,15 @@ pub fn send_persistence_request_streaming<W: Write>(
     request: &ControlRequest,
     writer: &mut W,
 ) -> Result<()> {
+    send_persistence_request(socket, request, writer, None)
+}
+
+fn send_persistence_request<W: Write>(
+    socket: &Path,
+    request: &ControlRequest,
+    writer: &mut W,
+    published: Option<&mut PublishedPaths>,
+) -> Result<()> {
     let mut stream = UnixStream::connect(socket).map_err(|source| io_error(socket, source))?;
     let line = serde_json::to_string(request).map_err(|err| LambError::Control(err.to_string()))?;
     writeln!(stream, "{line}").map_err(|source| io_error(socket, source))?;
@@ -1456,7 +1503,9 @@ pub fn send_persistence_request_streaming<W: Write>(
         finished: false,
     };
     let mut deserializer = serde_json::Deserializer::from_reader(&mut line_reader);
-    let response = PersistenceClientResponseSeed::new(writer)
+    let mut seed = PersistenceClientResponseSeed::new(writer);
+    seed.published = published;
+    let response = seed
         .deserialize(&mut deserializer)
         .map_err(|err| LambError::Control(format!("invalid response: {err}")))?;
     deserializer
@@ -1477,6 +1526,46 @@ fn client_persistence(socket: &Path, request: ControlRequest) -> Result<()> {
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
     send_persistence_request_streaming(socket, &request, &mut output)
+}
+
+/// Report committed exports on stderr after the complete response. Reporting never
+/// changes the successful result of the export, including when stderr is closed.
+pub fn client_dump_with_noise_report(socket: &Path) -> Result<()> {
+    client_persistence_with_noise_report(socket, ControlRequest::Dump)
+}
+
+pub fn client_recall_with_noise_report(socket: &Path) -> Result<()> {
+    client_persistence_with_noise_report(socket, ControlRequest::Recall)
+}
+
+fn client_persistence_with_noise_report(socket: &Path, request: ControlRequest) -> Result<()> {
+    let mut published = PublishedPaths::default();
+    {
+        let stdout = std::io::stdout();
+        let mut output = stdout.lock();
+        send_persistence_request(socket, &request, &mut output, Some(&mut published))?;
+    }
+    let stderr = std::io::stderr();
+    let mut report = stderr.lock();
+    if published.overflow {
+        emit_noise_report_error(
+            &mut report,
+            &format!("more than {NOISE_REPORT_MAX_PATHS} exported paths"),
+        );
+    } else if !published.paths.is_empty() {
+        if let Err(err) = crate::noise_report::scan_paths(&published.paths, &mut report) {
+            emit_noise_report_error(&mut report, &err.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn emit_noise_report_error(report: &mut impl Write, reason: &str) {
+    // Best effort: stderr itself may be the unavailable output.
+    let record = serde_json::json!({
+        "version": 1, "kind": "error", "complete": false, "reason": reason
+    });
+    let _ = writeln!(report, "{record}");
 }
 
 #[cfg(test)]
@@ -2364,5 +2453,79 @@ mod tests {
             .deserialize(&mut deserializer)
             .unwrap_err();
         assert!(error.to_string().contains("maximum path bytes"), "{error}");
+    }
+
+    #[test]
+    fn opt_in_path_collection_preserves_rendering_and_bounds_memory() {
+        let fixture = |ok: bool, outcome: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({
+                "ok": ok,
+                "message": "fixture",
+                "persistence_outcome": outcome
+            }))
+            .unwrap()
+        };
+        let paths = vec!["/tmp/export a\nsecond line.wav"; NOISE_REPORT_MAX_PATHS + 1];
+        // The stream parser intentionally requires protocol field order; use the
+        // actual wire struct so the files array is serialized last.
+        let outcome = PersistenceOutcomeResponse::Written {
+            start_frame: 0,
+            end_frame: 1,
+            frames: 1,
+            export_start_frame: 0,
+            export_frames: 1,
+            duration_seconds: 0.01,
+            lost_frames: 0,
+            retention_lost_frames: 0,
+            cleared_frames: 0,
+            capture_dropped_frames: 0,
+            output_directory: PathBuf::from("/tmp"),
+            files: paths.iter().copied().map(PathBuf::from).collect(),
+        };
+        let response = ControlResponse {
+            ok: true,
+            message: "fixture".to_string(),
+            status: None,
+            error_context: ControlErrorContext::default(),
+            persistence_outcome: Some(outcome),
+            threshold_report: None,
+        };
+        let wire = serde_json::to_vec(&response).unwrap();
+        let mut ordinary = Vec::new();
+        PersistenceClientResponseSeed::new(&mut ordinary)
+            .deserialize(&mut serde_json::Deserializer::from_slice(&wire))
+            .unwrap()
+            .unwrap();
+
+        let mut collected = PublishedPaths::default();
+        let mut output = Vec::new();
+        let mut seed = PersistenceClientResponseSeed::new(&mut output);
+        seed.published = Some(&mut collected);
+        seed.deserialize(&mut serde_json::Deserializer::from_slice(&wire))
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, ordinary);
+        assert!(collected.overflow);
+        assert_eq!(collected.paths.len(), NOISE_REPORT_MAX_PATHS);
+        assert_eq!(collected.paths[0], PathBuf::from(paths[0]));
+
+        for ok in [true, false] {
+            let mut output = Vec::new();
+            let mut collected = PublishedPaths::default();
+            let mut seed = PersistenceClientResponseSeed::new(&mut output);
+            seed.published = Some(&mut collected);
+            let outcome = if ok {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!({"files": ["/tmp/not-published.wav"]})
+            };
+            let wire = fixture(ok, outcome);
+            let result = seed
+                .deserialize(&mut serde_json::Deserializer::from_slice(&wire))
+                .unwrap();
+            assert_eq!(result.is_ok(), ok);
+            assert!(!collected.overflow);
+            assert!(collected.paths.is_empty());
+        }
     }
 }

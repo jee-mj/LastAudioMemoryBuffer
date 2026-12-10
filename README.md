@@ -117,6 +117,34 @@ activityDetector = "windowed-rms-peak"
 `defaultChannelMode`/`activityDetector`; per-port `exportMode` remains valid
 with either preset.
 
+## Export Noise-Floor Report
+
+This optional, **read-only** report distinguishes percussion WAVs with a faint
+nonzero noise floor from exact digital silence. It does not modify recordings
+or change which channels LAMB exports.
+
+```bash
+# Report on an offline archive of finalized exports (JSON Lines on stdout).
+lamb exports scan --root /path/to/finished-exports
+
+# Report on the files returned by the current successful export
+# (JSON Lines on stderr; regular export output stays on stdout).
+lamb dump --socket "$XDG_RUNTIME_DIR/lamb/control.sock" --scan-noise-floor
+lamb recall --socket "$XDG_RUNTIME_DIR/lamb/control.sock" --scan-noise-floor
+```
+
+The report examines canonical `percL` and `percR` WAVs, including split parts
+and previously marked `_del` names. A nonzero file is a candidate only when
+its full-file peak is at or below −95 dBFS **and** its RMS is at or below
+−105 dBFS. Exact zero and unreadable files are reported separately. A missing
+or non-candidate mate holds the pair. A candidate is a review hint, not a
+deletion recommendation: very quiet real audio can also meet both limits.
+
+Use the historical command on a finalized archive without concurrent writes,
+not on staging or a live output tree. See the
+[design and verification notes](docs/specs/2026-12-10-export-noise-floor-report.md)
+for details.
+
 ## Export Layouts and Preview
 
 Layout omission preserves the legacy command defaults under `outputDir`. For a

@@ -17,6 +17,8 @@ pub mod export_policy;
 pub mod export_wav;
 pub mod math;
 pub mod memory_plan;
+pub mod noise_report;
+mod noise_wav;
 pub mod persistence_workspace;
 pub mod profile;
 pub mod recovery;
